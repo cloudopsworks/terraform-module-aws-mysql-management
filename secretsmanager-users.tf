@@ -1,5 +1,5 @@
 ##
-# (c) 2021-2025
+# (c) 2021-2026
 #     Cloud Ops Works LLC - https://cloudops.works/
 #     Find us on:
 #       GitHub: https://github.com/cloudopsworks
@@ -252,7 +252,8 @@ resource "aws_secretsmanager_secret_rotation" "user" {
   rotation_lambda_arn = data.aws_lambda_function.rotation_function[0].arn
   rotate_immediately  = var.rotate_immediately
   rotation_rules {
-    automatically_after_days = var.password_rotation_period
+    automatically_after_days = local.rotation_schedule_expression == null ? var.password_rotation_period : null
+    schedule_expression      = local.rotation_schedule_expression
     duration                 = var.rotation_duration
   }
   depends_on = [
