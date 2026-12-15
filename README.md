@@ -3,8 +3,7 @@
   ** 
   ** This file was automatically generated. 
   ** 1) Make all changes to `README.yaml` 
-  ** 2) Run `make init` (you only need to do this once)
-  ** 3) Run`make readme` to rebuild this file. 
+  ** 2) Run `tronador readme build` to rebuild this file.
   -->
 [![README Header][readme_header_img]][readme_header_link]
 
@@ -281,11 +280,7 @@ rds: {}
 #   secret_name: ""                              # (Optional) Secrets Manager secret name for direct connection
 direct: {}
 
-# password_rotation_period: 90                  # (Optional) Password rotation period in days; default: 90
-#                                               #            With rotation_lambda_name empty this is the time-based rotation
-#                                               #            interval applied to the generated passwords; with a rotation lambda
-#                                               #            set it is the lambda's rotation schedule instead
-password_rotation_period: 90
+password_rotation_period: 90 # (Optional) Days between generated-password rotations without a Lambda, or Lambda rotations unless a schedule expression is set. Default: 90.
 
 # secrets_kms_key_id: null                      # (Optional) KMS Key ID/ARN/Alias for Secrets Manager encryption; default: null
 secrets_kms_key_id: null
@@ -307,8 +302,9 @@ secrets_replica_kms_key_id: null
 # rotation_lambda_name: ""                      # (Optional) Lambda function name for password rotation; default: ""
 rotation_lambda_name: ""
 
-# rotation_duration: "1h"                       # (Optional) Lambda rotation duration; default: "1h"
-rotation_duration: "1h"
+rotation_schedule_expression: "" # (Optional) Shared AWS cron() or rate() schedule; requires rotation_lambda_name. Default: "" (use days).
+
+rotation_duration: "1h" # (Optional) Secrets Manager rotation window. Default: "1h".
 
 # rotate_immediately: false                     # (Optional) Rotate password immediately on apply; default: false
 rotate_immediately: false
@@ -392,6 +388,7 @@ inputs = {
   secrets_replica_region   = try(local.local_vars.secrets_replica_region, null)
   secrets_replica_kms_key_id = try(local.local_vars.secrets_replica_kms_key_id, null)
   rotation_lambda_name     = try(local.local_vars.rotation_lambda_name, "")
+  rotation_schedule_expression = try(local.local_vars.rotation_schedule_expression, "")
   rotation_duration        = try(local.local_vars.rotation_duration, "1h")
   rotate_immediately       = try(local.local_vars.rotate_immediately, false)
   force_reset              = try(local.local_vars.force_reset, false)
@@ -523,11 +520,10 @@ hoop:
   password: "localpass"             # (Optional) Local tunnel password. Default "noop"
 
 # Rotation & Secrets
-password_rotation_period: 90         # (Optional) Days between rotations. Default 90. With rotation_lambda_name
-                                     #            empty this is the time-based interval for the generated passwords;
-                                     #            with a lambda set it is the lambda's rotation schedule
+password_rotation_period: 90 # (Optional) Days between generated-password rotations without a Lambda, or Lambda rotations unless a schedule expression is set. Default: 90.
 rotation_lambda_name: ""            # (Optional) Lambda name to enable Secrets Manager rotation. Default ""
-rotation_duration: "1h"             # (Optional) Rotation max duration. Default "1h"
+rotation_schedule_expression: "" # (Optional) Shared AWS cron() or rate() schedule; requires rotation_lambda_name. Default: "" (use days).
+rotation_duration: "1h" # (Optional) Secrets Manager rotation window. Default: "1h".
 rotate_immediately: false            # (Optional) Trigger rotation now. Default false
 force_reset: false                   # (Optional) Force password reset even if rotated. Default false
 secrets_kms_key_id: null             # (Optional) KMS key/alias for Secrets Manager. Default null
@@ -561,7 +557,7 @@ With `rotation_lambda_name` empty, `password_rotation_period` is the time-based 
 interval applied to these generated passwords. With a rotation lambda configured the
 password of record is whatever Secrets Manager holds; `random_password.owner_initial` /
 `random_password.user_initial` seed only the first version, and `password_rotation_period`
-becomes the lambda's schedule.
+is the day interval unless `rotation_schedule_expression` overrides it.
 
 ### Account authentication settings
 
@@ -682,6 +678,44 @@ rds:
   name: my-mysql
   secret_name: dev/mysql
 ```
+
+### Scheduled Secrets Manager rotation
+
+Set `rotation_schedule_expression` in the scaffolded `inputs.yaml` to override
+`password_rotation_period` for all eligible Lambda-managed owner and user secrets
+in this module. A schedule requires an existing rotation Lambda. With the expression
+omitted or blank, the configured day interval (default: 90 days) still applies when
+a Lambda is configured. Non-Lambda password management is unchanged.
+
+```yaml
+rotation_lambda_name: "database-rotator"
+rotation_schedule_expression: "cron(0 3 * * ? *)" # (Optional) Shared AWS cron() or rate() schedule; requires rotation_lambda_name. Default: "" (use days).
+rotation_duration: "1h" # (Optional) Secrets Manager rotation window. Default: "1h".
+rotate_immediately: false
+```
+
+This YAML assumes a current Terragrunt scaffold. To opt in from an older unit,
+update the module ref and ensure its `terragrunt.hcl` forwards the new setting
+inside the `inputs` block:
+
+```hcl
+rotation_schedule_expression = try(local.local_vars.rotation_schedule_expression, "")
+```
+
+Verify the plan shows the expression instead of the day interval for eligible
+owner and user rotations. No input changes are needed to keep day-based rotation.
+
+Use `rate(12 hours)` instead for an interval without a specific clock time. AWS
+validates the cadence and rotation window; use
+[Secrets Manager schedule syntax](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_schedule.html).
+The existing `rotation_duration` is the window length, not a Lambda timeout. For
+an hourly rate it cannot exceed the interval; for a daily window it must fit before
+the end of the UTC day and before the next window.
+
+Clearing the expression restores the configured day interval on the same rotation
+resources, not the previous password. Changing the schedule can invoke the Lambda
+to test rotation even with `rotate_immediately: false`, and an already scheduled
+day/rate rotation might still run.
 
 ## Quick Start
 
@@ -1204,8 +1238,9 @@ Available targets:
 | <a name="input_rds"></a> [rds](#input\_rds) | RDS attributes - see docs for example | `any` | `{}` | no |
 | <a name="input_roles"></a> [roles](#input\_roles) | Roles and role attributes - see docs for example | `any` | `{}` | no |
 | <a name="input_rotate_immediately"></a> [rotate\_immediately](#input\_rotate\_immediately) | Rotate the password immediately | `bool` | `false` | no |
-| <a name="input_rotation_duration"></a> [rotation\_duration](#input\_rotation\_duration) | Duration of the lambda function to rotate the password | `string` | `"1h"` | no |
+| <a name="input_rotation_duration"></a> [rotation\_duration](#input\_rotation\_duration) | Secrets Manager rotation window duration | `string` | `"1h"` | no |
 | <a name="input_rotation_lambda_name"></a> [rotation\_lambda\_name](#input\_rotation\_lambda\_name) | Name of the lambda function to rotate the password | `string` | `""` | no |
+| <a name="input_rotation_schedule_expression"></a> [rotation\_schedule\_expression](#input\_rotation\_schedule\_expression) | Optional shared AWS Secrets Manager cron() or rate() schedule. Requires rotation\_lambda\_name. Defaults to empty, retaining password\_rotation\_period. | `string` | `""` | no |
 | <a name="input_secrets_kms_key_id"></a> [secrets\_kms\_key\_id](#input\_secrets\_kms\_key\_id) | (optional) KMS Key ID to use to encrypt data in this secret, can be ARN or KMS Alias | `string` | `null` | no |
 | <a name="input_secrets_recovery_window"></a> [secrets\_recovery\_window](#input\_secrets\_recovery\_window) | (optional) Default recovery window in days before a deleted secret is permanently removed. Use 0 to delete immediately, otherwise 7-30. Defaults to 30 | `number` | `30` | no |
 | <a name="input_secrets_replica_kms_key_id"></a> [secrets\_replica\_kms\_key\_id](#input\_secrets\_replica\_kms\_key\_id) | (optional) KMS Key ID used to encrypt replicated secrets, can be ARN or KMS Alias. Must reside in the replica region. Defaults to null (AWS managed key) | `string` | `null` | no |

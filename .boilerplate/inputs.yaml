@@ -119,11 +119,7 @@ rds: {}
 #   secret_name: ""                              # (Optional) Secrets Manager secret name for direct connection
 direct: {}
 
-# password_rotation_period: 90                  # (Optional) Password rotation period in days; default: 90
-#                                               #            With rotation_lambda_name empty this is the time-based rotation
-#                                               #            interval applied to the generated passwords; with a rotation lambda
-#                                               #            set it is the lambda's rotation schedule instead
-password_rotation_period: 90
+password_rotation_period: 90 # (Optional) Days between generated-password rotations without a Lambda, or Lambda rotations unless a schedule expression is set. Default: 90.
 
 # secrets_kms_key_id: null                      # (Optional) KMS Key ID/ARN/Alias for Secrets Manager encryption; default: null
 secrets_kms_key_id: null
@@ -145,8 +141,9 @@ secrets_replica_kms_key_id: null
 # rotation_lambda_name: ""                      # (Optional) Lambda function name for password rotation; default: ""
 rotation_lambda_name: ""
 
-# rotation_duration: "1h"                       # (Optional) Lambda rotation duration; default: "1h"
-rotation_duration: "1h"
+rotation_schedule_expression: "" # (Optional) Shared AWS cron() or rate() schedule; requires rotation_lambda_name. Default: "" (use days).
+
+rotation_duration: "1h" # (Optional) Secrets Manager rotation window. Default: "1h".
 
 # rotate_immediately: false                     # (Optional) Rotate password immediately on apply; default: false
 rotate_immediately: false

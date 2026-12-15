@@ -1,5 +1,5 @@
 ##
-# (c) 2021-2025
+# (c) 2021-2026
 #     Cloud Ops Works LLC - https://cloudops.works/
 #     Find us on:
 #       GitHub: https://github.com/cloudopsworks
@@ -8,6 +8,8 @@
 #
 
 locals {
+  rotation_schedule_expression = trimspace(var.rotation_schedule_expression) != "" ? trimspace(var.rotation_schedule_expression) : null
+
   normalized_owner_list = {
     for key, db in var.databases : key => replace(local.owner_list[key], "_", "-") if try(db.create_owner, false)
   }
@@ -36,8 +38,16 @@ locals {
 }
 # # Secrets saving
 data "aws_lambda_function" "rotation_function" {
-  count         = var.rotation_lambda_name != "" ? 1 : 0
+  # Instantiate the lookup to report an invalid opt-in even when there are no secrets.
+  count         = var.rotation_lambda_name != "" ? 1 : local.rotation_schedule_expression != null ? 1 : 0
   function_name = var.rotation_lambda_name
+
+  lifecycle {
+    precondition {
+      condition     = local.rotation_schedule_expression == null || try(trimspace(var.rotation_lambda_name), "") != ""
+      error_message = "rotation_schedule_expression requires a non-blank rotation_lambda_name."
+    }
+  }
 }
 
 data "aws_caller_identity" "current" {}
@@ -160,7 +170,8 @@ resource "aws_secretsmanager_secret_rotation" "owner" {
   rotation_lambda_arn = data.aws_lambda_function.rotation_function[0].arn
   rotate_immediately  = var.rotate_immediately
   rotation_rules {
-    automatically_after_days = var.password_rotation_period
+    automatically_after_days = local.rotation_schedule_expression == null ? var.password_rotation_period : null
+    schedule_expression      = local.rotation_schedule_expression
     duration                 = var.rotation_duration
   }
   depends_on = [
